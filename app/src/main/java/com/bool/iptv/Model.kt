@@ -162,6 +162,14 @@ class Prefs(ctx: Context) {
         .putLong("updated", System.currentTimeMillis())
         .apply()
 
+    // Network location is local to this device; it is not part of the account snapshot.
+    var autoLocation: Boolean
+        get() = sp.getBoolean("auto_location", s("place").isBlank())
+        set(v) { sp.edit().putBoolean("auto_location", v).apply() }
+    var networkPlace: Place?
+        get() = placeFrom(s("network_place"))
+        set(v) { sp.edit().putString("network_place", v?.let { placeJson(it).toString() }.orEmpty()).apply() }
+
     /** When the settings were last changed on this device (for sync between devices). */
     val updated get() = sp.getLong("updated", 0L)
     fun touch() = sp.edit().putLong("updated", System.currentTimeMillis()).apply()

@@ -90,6 +90,52 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     private var streamWatchdog: Job? = null
     private var plusResolveJob: Job? = null
     var config by mutableStateOf(prefs.load()); private set
+    var autoLocation by mutableStateOf(prefs.autoLocation); private set
+    private var networkPlace by mutableStateOf(prefs.networkPlace)
+    val effectivePlace: Place? get() = if (autoLocation) networkPlace ?: config.place else config.place
+    private var locationJob: Job? = null
+    private var weatherJob: Job? = null
+    private var lastLocationAttempt = -1L
+    private var lastLocationNetwork: android.net.Network? = null
+    var detectingLocation by mutableStateOf(false); private set
+    private fun refreshNetworkLocation(force: Boolean = false) {
+        if (testMode || !autoLocation || locationJob?.isActive == true) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val network = runCatching { (ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).activeNetwork }.getOrNull()
+        if (!force && lastLocationAttempt >= 0 && now-lastLocationAttempt < 30*60_000L && network == lastLocationNetwork) return
+        lastLocationAttempt = now; lastLocationNetwork = network
+        detectingLocation = true
+        val lang = config.appLang
+        locationJob = viewModelScope.launch {
+            try {
+                val detected = withContext(Dispatchers.IO) { runCatching { Geo.detect(lang) } }
+                if (!autoLocation) return@launch
+                detected.onSuccess { adoptNetworkPlace(it) }
+                    .onFailure { if (effectivePlace == null) weatherError = tr("זיהוי המיקום לא הצליח; ניתן לבחור עיר בהגדרות", "Location detection failed; choose a city in settings") }
+            } finally { detectingLocation = false }
+        }
+    }
+    private fun adoptNetworkPlace(p: Place) {
+        val previous = effectivePlace
+        networkPlace = p
+        prefs.networkPlace = p
+        applyLocale()
+        if (previous != p) { weather = null; refreshNews() }
+        refreshWeather()
+        if (previous?.cc != p.cc) updateLocationSources(p)
+    }
+    fun useNetworkLocation(detected: Place? = null) {
+        autoLocation = true; prefs.autoLocation = true
+        locationJob?.cancel(); locationJob = null
+        placeOpen = false
+        if (detected != null) adoptNetworkPlace(detected)
+        else {
+            applyLocale()
+            weather = null
+            refreshNetworkLocation(force = true)
+            refreshWeather()
+        }
+    }
     private var xt: Xtream? = null
 
     private val directory = Directory(app.filesDir)
@@ -324,6 +370,8 @@ class AppVm(app: Application) : AndroidViewModel(app) {
 
     init {
         I18n.init(app)
+        // Persist the migrated preference before a synced settings record can change it.
+        if (!testMode) prefs.autoLocation = autoLocation
         applyLocale()
         player = ExoPlayer.Builder(app)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(app, http)))
@@ -362,7 +410,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { nativeTelegram.catalog.collect { applyNativeTelegramCatalog(it) } }
             viewModelScope.launch(Dispatchers.IO) { directory.load() }
             viewModelScope.launch(Dispatchers.IO) { runCatching { TvLogos.load(app) } }
-            viewModelScope.launch { while (true) { refreshWeather(); delay(30 * 60_000) } }
+            viewModelScope.launch { while (true) { refreshNetworkLocation(); refreshWeather(); delay(30 * 60_000) } }
             viewModelScope.launch { while (true) { refreshNews(); delay(5 * 60_000) } }
             kidsRefreshJob = viewModelScope.launch {
                 while (isActive) {
@@ -414,13 +462,13 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------ language and location
     private fun applyLocale() {
         I18n.set(config.appLang)
-        appZone = config.place?.tz?.let { Geo.zone(it) } ?: java.util.TimeZone.getDefault()
-        val l = WorldRadio.categories(config.appLang, config.place?.cc)
+        appZone = effectivePlace?.tz?.let { Geo.zone(it) } ?: java.util.TimeZone.getDefault()
+        val l = WorldRadio.categories(config.appLang, effectivePlace?.cc)
         WorldRadio.setCategories(l)
         radioCats = l.map { it.cat }
     }
 
-    val needsPlace get() = config.place == null
+    val needsPlace get() = effectivePlace == null
 
     fun setLanguage(code: String) {
         saveConfigOnly(config.copy(lang = code))
@@ -432,11 +480,17 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     }
 
     fun setPlace(p: Place) {
+        autoLocation = false; prefs.autoLocation = false
+        locationJob?.cancel(); locationJob = null; detectingLocation = false
         saveConfigOnly(config.copy(place = p))
         applyLocale()
         refreshWeather()
         refreshNews()
         placeOpen = false
+        updateLocationSources(p)
+    }
+
+    private fun updateLocationSources(p: Place) {
         if (!testMode) viewModelScope.launch {
             val added = withContext(Dispatchers.IO) { runCatching { xmltv.add(Xmltv.countryGuides(p.cc)) }.getOrDefault(false) }
             if (added) { epgVersion++; epg.retryEmpty(viewModelScope) }
@@ -766,7 +820,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     /** TV guides: the provider (short guide per channel, always), the user's country, the playlists and extra sources. */
     private suspend fun loadGuides(playlistEpgs: List<String>) {
         val x = xt
-        val cc = config.place?.cc
+        val cc = effectivePlace?.cc
         val countries = guideCountries + listOfNotNull(cc)
         withContext(Dispatchers.IO) {
             val urls = listOf(Xmltv.ISRAEL_GUIDE) + config.xmltvUrls + config.playlists.map { it.epgUrl() }.filter { it.isNotBlank() } + playlistEpgs +
@@ -811,7 +865,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
 
     /** All the categories of countries whose guide is loaded: matched in the background, a batch at a time. */
     private fun aiMatchAll() {
-        val ccs = (guideCountries + listOfNotNull(config.place?.cc)).map { it.uppercase() }.toSet()
+        val ccs = (guideCountries + listOfNotNull(effectivePlace?.cc)).map { it.uppercase() }.toSet()
         aiMatchGuides(liveCats.filter { it.id != FAV_ID && catArt.art(CatKind.LIVE, it.name).country?.uppercase() in ccs })
     }
 
@@ -844,7 +898,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                     val batch = ArrayList<Pair<Channel, Category>>()
                     while (batch.size < 40 && aiQueue.isNotEmpty()) batch += aiQueue.removeFirst()
                     val country = batch.groupingBy { catArt.art(CatKind.LIVE, it.second.name).country?.lowercase() }.eachCount()
-                        .maxByOrNull { it.value }?.key ?: config.place?.cc?.lowercase()
+                        .maxByOrNull { it.value }?.key ?: effectivePlace?.cc?.lowercase()
                     val list = batch.map { it.first }
                     val found = withContext(Dispatchers.IO) {
                         runCatching {
@@ -883,7 +937,7 @@ GUIDE: $guide"""
     /** The category that matches the device language and the user's country. */
     private fun languagePick(): Pair<Channel, Category>? {
         val lang = I18n.lang(config.appLang)
-        val cc = config.place?.cc?.uppercase()
+        val cc = effectivePlace?.cc?.uppercase()
         fun score(c: Category): Int {
             val country = catArt.art(CatKind.LIVE, c.name).country
             val name = c.name.lowercase()
@@ -1008,11 +1062,16 @@ GUIDE: $guide"""
 
     // ------------------------------------------------------------ weather and news
     fun refreshWeather() {
-        val p = config.place ?: run { weatherError = tr("לא הוגדר מיקום", "No location set"); return }
+        val p = effectivePlace ?: run {
+            weatherError = if (autoLocation && detectingLocation) null else tr("לא הוגדר מיקום", "No location set")
+            return
+        }
         if (testMode) return
+        weatherJob?.cancel()
         val lang = config.appLang
-        viewModelScope.launch {
+        weatherJob = viewModelScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { WeatherApi.load(p, lang) } }
+            if (effectivePlace != p || config.appLang != lang) return@launch
             r.onSuccess { weather = it; weatherError = null }.onFailure { weatherError = it.message }
         }
     }
@@ -1023,7 +1082,7 @@ GUIDE: $guide"""
         if (!config.newsOn) { newsJob?.cancel(); flashes = emptyList(); return }
         if (testMode) return
         val lang = config.appLang
-        val cc = config.place?.cc ?: I18n.lang(lang).newsGl
+        val cc = effectivePlace?.cc ?: I18n.lang(lang).newsGl
         val edition = "$lang:$cc"
         if (newsEdition != edition) { newsJob?.cancel(); newsEdition = edition; flashes = emptyList() }
         if (newsJob?.isActive == true) return
@@ -1388,6 +1447,9 @@ GUIDE: $guide"""
     }
 
     fun onAppStart() {
+        refreshNetworkLocation()
+        continueUpdateAfterPermission()
+        checkUpdate()
         if (officialVodPage != null) return
         remindSubscription()
         if (!testMode) {
@@ -1956,8 +2018,7 @@ GUIDE: $guide"""
     fun checkUpdate(manual: Boolean = false) {
         if (testMode || updateBusy) return
         val now = System.currentTimeMillis()
-        if (!manual && (now - updateLastAttempt in 0 until 300_000L ||
-                now - updatePrefs.getLong("checked", 0) in 0 until 86_400_000L)) return
+        if (!manual && now - updateLastAttempt in 0 until 30_000L) return
         updateLastAttempt = now
         updateBusy = true
         if (manual) updateStatus = tr("בודק עדכונים…", "Checking for updates…")
@@ -1977,7 +2038,7 @@ GUIDE: $guide"""
     fun downloadUpdate() {
         val release = availableUpdate ?: return
         if (updateBusy) return
-        if (pendingApk?.takeIf { it.name == "bool-iptv-${release.version}.apk" }?.exists() == true) {
+        if (pendingApk?.takeIf { it.name == Updates.apkName(release.version) }?.exists() == true) {
             openInstaller()
             return
         }
@@ -1996,6 +2057,7 @@ GUIDE: $guide"""
                 pendingApk = withContext(Dispatchers.IO) { Updates.downloadAndVerify(ctx, release, transfer) }
                 openInstaller()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Updates.SignatureMismatch) { updateStatus = tr("חתימת הגרסה החדשה שונה. לא ניתן להתקין אותה מעל הגרסה הקיימת. יש לגבות הגדרות ולבדוק את הוראות העדכון.", "Signing certificate differs. In-place update is not possible. Back up settings and check the update instructions.") }
             catch (_: Exception) { updateStatus = tr("הורדת העדכון או אימות החתימה נכשלו", "Update download or signature verification failed") }
             finally {
                 sampleProgress.cancel()
@@ -2010,7 +2072,7 @@ GUIDE: $guide"""
         try {
             if (!ctx.packageManager.canRequestPackageInstalls()) {
                 awaitingInstallPermission = true
-                updateStatus = tr("אשר ל־Bool IPTV להתקין עדכונים בהגדרות Android", "Allow Bool IPTV to install updates in Android settings")
+                updateStatus = tr("אשר ל־BOOLTV PLUS להתקין עדכונים בהגדרות Android", "Allow BOOLTV PLUS to install updates in Android settings")
                 Updates.allowInstallation(ctx)
             } else {
                 updateStatus = tr("אשר התקנה בחלון Android", "Confirm installation in the Android window")

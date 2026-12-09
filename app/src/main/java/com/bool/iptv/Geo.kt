@@ -25,19 +25,41 @@ object Geo {
 
     fun zone(tz: String): TimeZone = runCatching { TimeZone.getTimeZone(ZoneId.of(tz)) }.getOrDefault(TimeZone.getDefault())
 
-    /** By the network address (no permission needed, works on TVs). */
-    fun detect(lang: String): Place {
-        runCatching {
-            val o = Net.json("https://ipwho.is/?lang=${if (lang == "he") "en" else lang}")
-            if (o.optBoolean("success", true) && o.str("country_code").isNotEmpty()) return Place(
-                o.str("city"), o.str("region"), countryName(o.str("country_code"), lang), o.str("country_code"),
-                o.optDouble("latitude"), o.optDouble("longitude"), o.optJSONObject("timezone")?.str("id").orEmpty().ifEmpty { TimeZone.getDefault().id },
-            )
+    /** Network address only (no GPS or location permission). HTTPS and bounded timeouts. */
+    private val locationClient = Net.client.newBuilder()
+        .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        .followSslRedirects(false).build()
+
+    private fun locationJson(url: String): JSONObject {
+        require(url.startsWith("https://"))
+        val request = okhttp3.Request.Builder().url(url).header("Accept", "application/json").build()
+        return locationClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw java.io.IOException("Location HTTP ${response.code}")
+            JSONObject(response.body?.string().orEmpty())
         }
-        val o = Net.json("http://ip-api.com/json/?fields=status,city,regionName,countryCode,lat,lon,timezone")
-        if (o.str("status") != "success") throw java.io.IOException(tr("לא הצלחתי לזהות מיקום", "Could not detect the location"))
-        return Place(o.str("city"), o.str("regionName"), countryName(o.str("countryCode"), lang), o.str("countryCode"),
-            o.optDouble("lat"), o.optDouble("lon"), o.str("timezone").ifEmpty { TimeZone.getDefault().id })
+    }
+
+    internal fun networkPlace(o: JSONObject, lang: String, fallback: Boolean = false): Place {
+        require(if (fallback) !o.optBoolean("error", false) else o.optBoolean("success", false))
+        val cc = o.str("country_code").uppercase(Locale.ROOT)
+        val city = o.str("city").trim()
+        val region = o.str("region").trim()
+        val lat = o.optDouble("latitude")
+        val lon = o.optDouble("longitude")
+        require(cc in Locale.getISOCountries().toSet() && (city.isNotBlank() || region.isNotBlank()))
+        require(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0)
+        val rawTz = if (fallback) o.str("timezone") else o.optJSONObject("timezone")?.str("id").orEmpty()
+        val tz = runCatching { ZoneId.of(rawTz).id }.getOrDefault(TimeZone.getDefault().id)
+        return Place(city.ifBlank { region }, region, countryName(cc, lang), cc, lat, lon, tz)
+    }
+
+    fun detect(lang: String): Place {
+        // The services infer the public IP from the request. No account data or GPS is sent.
+        runCatching { networkPlace(locationJson("https://ipwho.is/?lang=${if (lang == "he") "en" else lang}"), lang) }
+            .getOrNull()?.let { return it }
+        return networkPlace(locationJson("https://ipapi.co/json/"), lang, fallback = true)
     }
 
     fun countryName(cc: String, lang: String) = Locale("", cc).getDisplayCountry(Locale.forLanguageTag(lang)).ifEmpty { cc }

@@ -18,29 +18,48 @@ internal object Updates {
     data class Release(val version: String, val url: String, val sha256: String?, val bytes: Long)
     private val repo get() = BuildConfig.UPDATE_REPOSITORY
 
+    internal fun apkName(version: String) = "booltv-plus-$version.apk"
+    private val plusTag = Regex("""v?(\d+\.\d+(?:\.\d+)?)(?:-debug)?""")
+    class SignatureMismatch : IOException("APK signing certificate mismatch")
+
     fun check(): Release? {
-        val request = Request.Builder().url("$FEED$repo/releases/latest")
-            .header("Accept", "application/vnd.github+json").build()
-        Net.client.newCall(request).execute().use { response ->
-            if (response.code == 404) return null
+        require(repo == "booltvch-rgb/booltv-plus") { "Invalid update repository" }
+        // /latest omits prereleases, which are the current test distribution channel.
+        val request = Request.Builder().url("$FEED$repo/releases?per_page=30")
+            .header("Accept", "application/vnd.github+json").header("Cache-Control","no-cache").build()
+        val client = Net.client.newBuilder().callTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build()
+        client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("GitHub ${response.code}")
-            val data = JSONObject(response.body?.string().orEmpty())
-            val tag = data.getString("tag_name")
-            val version = tag.removePrefix("v")
-            if (!isNewer(version, BuildConfig.VERSION_NAME)) return null
-            val assets = data.getJSONArray("assets")
-            for (i in 0 until assets.length()) {
-                val asset = assets.getJSONObject(i)
-                if (asset.optString("name") != "bool-iptv-$version.apk") continue
-                val url = asset.getString("browser_download_url")
-                if (url != "https://github.com/$repo/releases/download/$tag/bool-iptv-$version.apk") continue
-                val size = asset.optLong("size")
-                if (size !in 1..MAX_APK) throw IOException("Invalid APK size")
-                val digest = asset.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
-                return Release(version, url, digest, size)
+            return selectRelease(org.json.JSONArray(response.body?.string().orEmpty()), BuildConfig.VERSION_NAME, repo)
+        }
+    }
+
+    internal fun selectRelease(releases: org.json.JSONArray, installed: String, repository: String): Release? {
+        var best: Release? = null
+        for (i in 0 until releases.length()) {
+            val data = releases.optJSONObject(i) ?: continue
+            if (data.optBoolean("draft")) continue
+            val tag = data.optString("tag_name")
+            val version = plusTag.matchEntire(tag)?.groupValues?.get(1) ?: continue
+            if (!isNewer(version, installed) || best?.let { !isNewer(version, it.version) } == true) continue
+            val names = listOf(apkName(version), "booltv-plus-$version-debug.apk")
+            val assets = data.optJSONArray("assets") ?: continue
+            for (name in names) {
+                for (a in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(a) ?: continue
+                    if (asset.optString("name") != name || asset.optString("state","uploaded") != "uploaded") continue
+                    val url = asset.optString("browser_download_url")
+                    if (url != "https://github.com/$repository/releases/download/$tag/$name") continue
+                    val size = asset.optLong("size")
+                    if (size !in 1..MAX_APK) continue
+                    val digest = asset.optString("digest").takeIf { it.matches(Regex("sha256:[0-9a-fA-F]{64}")) }?.removePrefix("sha256:")
+                    best = Release(version,url,digest,size)
+                    break
+                }
+                if (best?.version == version) break
             }
         }
-        return null
+        return best
     }
 
     internal fun isNewer(next: String, current: String): Boolean {
@@ -53,7 +72,7 @@ internal object Updates {
     @Suppress("DEPRECATION")
     fun downloadAndVerify(context: Context, release: Release, transfer: UpdateTransfer): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val destination = File(dir, "bool-iptv-${release.version}.apk")
+        val destination = File(dir, apkName(release.version))
         val temporary = File.createTempFile("download-", ".apk", dir)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -80,9 +99,9 @@ internal object Updates {
             val new = manager.getPackageArchiveInfo(temporary.path, PackageManager.GET_SIGNATURES)
             val installed = manager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
             val next = new?.signatures?.toSet().orEmpty()
-            if (new == null || new.packageName != context.packageName || new.versionCode <= installed.versionCode ||
-                new.versionName != release.version || next.isEmpty() || next != installed.signatures?.toSet().orEmpty()
-            ) throw IOException("APK identity or signature mismatch")
+            if (new == null || new.packageName != context.packageName || new.versionCode <= installed.versionCode || new.versionName != release.version)
+                throw IOException("APK package or version mismatch")
+            if (next.isEmpty() || next != installed.signatures?.toSet().orEmpty()) throw SignatureMismatch()
             if (!temporary.renameTo(destination)) throw IOException("Could not store update")
             dir.listFiles()?.filter { it.extension == "apk" && it != destination }?.forEach(File::delete)
             return destination

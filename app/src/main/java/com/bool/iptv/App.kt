@@ -66,6 +66,7 @@ fun App(vm: AppVm, onExit: (() -> Unit)? = null) {
             vm.subscriptionNotice?.let { SubscriptionDialog(it, vm::acknowledgeSubscriptionNotice) }
         }
         vm.officialVodPage?.let { OfficialVodScreen(vm, it) }
+        if (vm.updatePrompt && vm.availableUpdate != null) UpdateDialog(vm)
         vm.message?.takeUnless { vm.full && !vm.vodMode && vm.current?.kids == true }?.let { msg ->
             LaunchedEffect(msg) { delay(3500); vm.message = null }
             Text(

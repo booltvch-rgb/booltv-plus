@@ -22,8 +22,26 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare optional private distribution signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BOOL_PLUS_SIGNING_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.BOOL_PLUS_SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.BOOL_PLUS_SIGNING_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.BOOL_PLUS_SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::No persistent signing key configured. This is a debug test APK; in-place upgrades between runners may fail."
+            exit 0
+          fi
+          test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bool-plus-signing.jks"
+          echo "BOOL_PLUS_SIGNING_FILE=$RUNNER_TEMP/bool-plus-signing.jks" >> "$GITHUB_ENV"
       - name: Build separate app
         env:
+          BOOL_PLUS_SIGNING_STORE_PASSWORD: ${{ secrets.BOOL_PLUS_SIGNING_STORE_PASSWORD }}
+          BOOL_PLUS_SIGNING_ALIAS: ${{ secrets.BOOL_PLUS_SIGNING_ALIAS }}
+          BOOL_PLUS_SIGNING_KEY_PASSWORD: ${{ secrets.BOOL_PLUS_SIGNING_KEY_PASSWORD }}
           BOOL_KIDS_CATALOG_REPOSITORY: booltvch-rgb/ofek-catalog
           BOOL_TELEGRAM_API_ID: ${{ vars.BOOL_TELEGRAM_API_ID }}
           BOOL_TELEGRAM_API_HASH: ${{ secrets.BOOL_TELEGRAM_API_HASH }}
@@ -33,22 +51,27 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon :app:assembleDebug
       - name: Archive APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk booltv-plus-1.5.1-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk booltv-plus-1.5.2-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: booltv-plus-1.5.1-debug
-          path: booltv-plus-1.5.1-debug.apk
+          name: booltv-plus-1.5.2-debug
+          path: booltv-plus-1.5.2-debug.apk
       - name: Verify catalog logic
-        run: ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.bool.iptv.PlusCatalogTest' --tests 'com.bool.iptv.NewsAndPlaybackPriorityTest' --tests 'com.bool.iptv.TelegramStreamTest'
+        run: ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.bool.iptv.PlusCatalogTest' --tests 'com.bool.iptv.NewsAndPlaybackPriorityTest' --tests 'com.bool.iptv.TelegramStreamTest' --tests 'com.bool.iptv.PlusUpdateLocationTest' --tests 'com.bool.iptv.UpdateTransferTest'
       - name: Check Israeli VOD catalog and Vort
         run: python3 scripts/check-israeli-vod.py
       - name: Publish installable test APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v1.5.1-debug"
+          tag="v1.5.2-debug"
+          signing_note="Debug-signed test build. Different runners may use different certificates; a one-time reinstall can be necessary."
+          if [ -n "${BOOL_PLUS_SIGNING_FILE:-}" ]; then signing_note="Signed using the configured persistent distribution key. Upgrades require the installed APK to have the same certificate."; fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Test release already exists; leaving its original APK unchanged."
           else
-            gh release create "$tag" booltv-plus-1.5.1-debug.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BOOLTV PLUS 1.5.1 (test build)" --notes "Debug-signed Android / Android TV test APK. Selected unit tests passed; physical device playback and live catalog have not been validated." --prerelease
+            gh release create "$tag" booltv-plus-1.5.2-debug.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BOOLTV PLUS 1.5.2 (test build)" --notes "$signing_note Selected unit tests passed; physical device installation and playback have not been validated." --prerelease
           fi
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/bool-plus-signing.jks"

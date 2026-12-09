@@ -75,11 +75,12 @@ fun InfoTile(vm: AppVm, modifier: Modifier, compact: Boolean = false, phone: Boo
                 if (w != null) {
                     Icon(weatherIcon(w.code), null, tint = FocusC, modifier = Modifier.size(21.dp))
                     Text("${w.temp.roundToInt()}°${if (w.fahrenheit) "F" else "C"}", fontSize = 15.sp, maxLines = 1)
+                    Text(w.place, fontSize = 10.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else Text(tr("מזג אוויר", "Weather"), color = Muted, fontSize = 10.sp, maxLines = 1)
             }
         } else if (compact) {
             // a narrow tile beside the player: everything stacked
-            val time = fmt(if (vm.config.place?.cc == "US") "h:mm" else "HH:mm").format(date)
+            val time = fmt(if (vm.effectivePlace?.cc == "US") "h:mm" else "HH:mm").format(date)
             val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL, I18n.locale).apply { timeZone = appZone }.format(date)
                 .replace(Regex(",? \\d{4}.*$"), "")
             Column(Modifier.fillMaxWidth().background(Surface1).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -92,19 +93,19 @@ fun InfoTile(vm: AppVm, modifier: Modifier, compact: Boolean = false, phone: Boo
                         Icon(weatherIcon(w.code), null, tint = FocusC, modifier = Modifier.size(22.dp))
                         Text("${w.temp.roundToInt()}°${if (w.fahrenheit) "F" else "C"}", fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
-                    Text(listOfNotNull(WeatherApi.describe(w.code), w.days.firstOrNull()?.let { "${it.max.roundToInt()}°/${it.min.roundToInt()}°" }).joinToString(" · "),
+                    Text(listOfNotNull(w.place, WeatherApi.describe(w.code), w.days.firstOrNull()?.let { "${it.max.roundToInt()}°/${it.min.roundToInt()}°" }).joinToString(" · "),
                         fontSize = 11.sp, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 13.sp)
                 } else Text(vm.weatherError?.let { tr("מזג האוויר לא זמין", "Weather unavailable") } ?: tr("טוען מזג אוויר…", "Loading weather…"), fontSize = 11.sp, color = Muted, maxLines = 2)
             }
         } else
         Column(Modifier.fillMaxWidth().background(Surface1).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(fmt(if (vm.config.place?.cc == "US") "h:mm" else "HH:mm").format(date), fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
+                Text(fmt(if (vm.effectivePlace?.cc == "US") "h:mm" else "HH:mm").format(date), fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
                 Column {
                     Text(java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL, I18n.locale).apply { timeZone = appZone }.format(date)
                         .replace(Regex(",? \\d{4}.*$"), ""), fontSize = 13.sp, maxLines = 1)
                     if (I18n.code == "he") Text(hebrewDate.apply { timeZone = android.icu.util.TimeZone.getTimeZone(appZone.id) }.format(date), fontSize = 12.sp, color = Muted, maxLines = 1)
-                    else vm.config.place?.let { Text(it.city.ifEmpty { it.country }, fontSize = 12.sp, color = Muted, maxLines = 1) }
+                    else vm.effectivePlace?.let { Text(it.city.ifEmpty { it.country }, fontSize = 12.sp, color = Muted, maxLines = 1) }
                 }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Line))

@@ -18,8 +18,8 @@ android {
         applicationId = "com.bool.tvplus"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5.1"
+        versionCode = 8
+        versionName = "1.5.2"
         val catalogRepo = providers.gradleProperty("BOOL_KIDS_CATALOG_REPOSITORY").orElse(providers.environmentVariable("BOOL_KIDS_CATALOG_REPOSITORY")).orElse("booltvch-rgb/ofek-catalog").get()
         require(catalogRepo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) { "Invalid catalog repository" }
         buildConfigField("String", "KIDS_CATALOG_URL", "\"https://github.com/$catalogRepo/releases/download/kids-catalog-current/kids-catalog.json\"")
@@ -27,9 +27,22 @@ android {
         buildConfigField("String", "TELEGRAM_API_HASH", publicSetting("BOOL_TELEGRAM_API_HASH"))
         buildConfigField("String", "FIREBASE_PROJECT", publicSetting("BOOL_FIREBASE_PROJECT"))
         buildConfigField("String", "FIREBASE_WEB_API_KEY", publicSetting("BOOL_FIREBASE_WEB_API_KEY"))
-        buildConfigField("String", "UPDATE_REPOSITORY", publicSetting("BOOL_UPDATE_REPOSITORY"))
+        buildConfigField("String", "UPDATE_REPOSITORY", publicSetting("BOOL_UPDATE_REPOSITORY", "booltvch-rgb/booltv-plus"))
         // נגן הגיבוי (VLC) כולל ספריות מקומיות: רק למעבדי ARM (טלפונים וטלוויזיות)
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+    }
+
+    // Use a persistent private signing identity if explicitly provisioned in CI.
+    val signingFile = providers.environmentVariable("BOOL_PLUS_SIGNING_FILE").orNull
+    if (!signingFile.isNullOrBlank()) {
+        signingConfigs.create("plusDistribution") {
+            storeFile = file(signingFile)
+            storePassword = providers.environmentVariable("BOOL_PLUS_SIGNING_STORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("BOOL_PLUS_SIGNING_ALIAS").get()
+            keyPassword = providers.environmentVariable("BOOL_PLUS_SIGNING_KEY_PASSWORD").get()
+        }
+        buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("plusDistribution")
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("plusDistribution")
     }
 
     buildTypes {

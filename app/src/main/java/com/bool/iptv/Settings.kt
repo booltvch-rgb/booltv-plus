@@ -80,8 +80,14 @@ fun SettingsScreen(vm: AppVm) {
             Text(tr("שפה ומיקום", "Language and location"), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = h2)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Pill(tr("שפה: {0}", "Language: {0}", if (c.lang.isBlank()) tr("לפי המכשיר ({0})", "Device ({0})", I18n.lang(I18n.deviceLang()).native) else I18n.lang(c.lang).native)) { vm.langOpen = true }
-                Pill(tr("מיקום: {0}", "Location: {0}", c.place?.label ?: tr("לא הוגדר", "not set"))) { vm.placeOpen = true }
+                Pill(tr("מיקום: {0}", "Location: {0}", vm.effectivePlace?.label ?: tr("לא הוגדר", "not set"))) { vm.placeOpen = true }
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(vm.autoLocation, { automatic -> if (automatic) vm.useNetworkLocation() else vm.placeOpen = true })
+                Text(tr("מיקום אוטומטי לפי הרשת", "Automatic network location"))
+            }
+            if (vm.detectingLocation) Text(tr("מזהה אזור…", "Detecting region…"), color = Muted)
+            Text(tr("זיהוי לפי כתובת IP משוער בלבד; אפשר לבחור עיר ידנית. שירות זיהוי חיצוני רואה את כתובת ה־IP של החיבור.", "IP-based location is approximate; choose a city manually if needed. The location service sees your connection IP."), color = Muted, fontSize = 13.sp)
             Text(tr("המיקום קובע את מזג האוויר, השעה והתאריך, צלזיוס או פרנהייט, החדשות ולוח השידורים של המדינה.",
                 "The location sets the weather, time and date, Celsius or Fahrenheit, the news and the country's TV guide."), color = Muted, fontSize = 14.sp)
 
@@ -127,6 +133,9 @@ fun SettingsScreen(vm: AppVm) {
             }
             Text(tr("מקורות תוכן", "Content sources"), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = h2)
             Pill(tr("רענון מקורות", "Refresh sources")) { vm.showSettings = false; vm.boot() }
+            Text(tr("עדכון האפליקציה", "App update") + " · " + BuildConfig.VERSION_NAME, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = h2)
+            Pill(tr("בדוק עדכונים", "Check for updates")) { vm.checkUpdate(manual = true) }
+            UpdateStatus(vm)
             SupportCard()
             problem?.let { Text(it, color = Tally) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {

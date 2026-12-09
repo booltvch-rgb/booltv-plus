@@ -327,10 +327,10 @@ fun PlaceScreen(vm: AppVm, firstRun: Boolean) {
             }
             item {
                 val d = detected
-                if (d != null) FocusCard({ vm.setPlace(d) }, Modifier.focusRequester(fr).fillMaxWidth()) {
+                if (d != null) FocusCard({ vm.useNetworkLocation(d) }, Modifier.focusRequester(fr).fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().background(Surface2).padding(16.dp)) {
                         Text(tr("📍 המיקום שזוהה: {0}", "📍 Detected: {0}", d.label), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text(tr("לחצו לאישור", "Press to confirm"), color = Muted, fontSize = 13.sp)
+                        Text(tr("השתמש במיקום אוטומטי לפי הרשת", "Use automatic network location"), color = Muted, fontSize = 13.sp)
                     }
                 } else if (status.isNotEmpty()) Text(status, color = Muted)
             }
