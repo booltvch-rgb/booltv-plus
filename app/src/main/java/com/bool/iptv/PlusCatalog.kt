@@ -34,6 +34,25 @@ internal class PlusCatalog(private val cache: File) {
         const val RADIO = "rb:c:IL"
         const val WORLD_RADIO = "rb:world"
         const val ISRAEL_VOD = "plus:ilvod"
+        internal fun isIsraelVodCategory(id: String) = id.startsWith("$ISRAEL_VOD:")
+        private val israelRows = linkedMapOf(
+            "iltv_kan11" to "11", "iltv_keshet12" to "12", "iltv_reshet13" to "13",
+            "iltv_kankids" to "kids", "iltv_kanarchive" to "archive"
+        )
+        internal fun broadcasterRow(url: String): String? = runCatching {
+            val u = URI(url)
+            if (u.scheme != "https" || u.userInfo != null || u.host.isNullOrBlank()) return@runCatching null
+            val host = u.host.lowercase(Locale.ROOT)
+            fun domain(d: String) = host == d || host.endsWith(".$d")
+            when {
+                domain("kan.org.il") -> "11"
+                domain("mako.co.il") || domain("12plus.co.il") -> "12"
+                domain("13tv.co.il") || domain("reshet.tv") -> "13"
+                domain("now14.co.il") -> "14"
+                else -> null
+            }
+        }.getOrNull()
+        internal fun broadcasterPage(url: String) = broadcasterRow(url) != null
         const val MOVIES = "plus:movies"
         const val SERIES = "plus:series"
         const val CLASSICS = "plus:classics"
@@ -229,6 +248,46 @@ internal class PlusCatalog(private val cache: File) {
             list.toList()
         } }.awaitAll().flatten()
     }
+    /** Fetch the broadcaster rows separately. Keep the upstream episode identity. */
+    private fun israelItems(data: JSONObject, row: String): List<VodItem> = objects(data.optJSONArray("metas")).mapNotNull { o ->
+        val id = o.str("id"); val name = o.str("name")
+        val prefix = when (row) { "12" -> "mako"; "13" -> "reshet"; else -> "kan" }
+        if (!id.matches(Regex("iltv_${prefix}_[0-9]+")) || name.isBlank()) return@mapNotNull null
+        VodItem("plusvod:israel:$id", name, o.str("poster"), "", o.str("imdbRating"),
+            o.str("releaseInfo").take(4), true, src = "plus", desc = o.str("description"),
+            imdb = o.str("imdb_id"), refs = listOf(PlusVodRef("Israel TV", ISRAEL_ADDON, "series", id)))
+    }
+    private fun israelRow(catalog: String, row: String, query: String = ""): List<VodItem> {
+        val out = linkedMapOf<String, VodItem>()
+        val root = "$ISRAEL_ADDON/catalog/series/$catalog"
+        var skip = 0
+        val seenPages = hashSetOf<String>()
+        for (n in 0 until if (query.isBlank()) 80 else 1) {
+            val suffix = if (query.isNotBlank()) "/search=${encoded(query)}.json" else if (skip == 0) ".json" else "/skip=$skip.json"
+            val data = runCatching { json("$root$suffix") }.getOrNull() ?: break
+            val raw = objects(data.optJSONArray("metas"))
+            if (raw.isEmpty() || !seenPages.add(raw.joinToString("|") { it.str("id") })) break
+            israelItems(data, row).forEach { out.putIfAbsent(it.id, it) }
+            skip += raw.size
+        }
+        return out.values.toList()
+    }
+    private fun israelCategory(row: String): Category = Category("$ISRAEL_VOD:$row", when(row) {
+        "11" -> tr("כאן 11", "Kan 11")
+        "12" -> tr("קשת 12", "Keshet 12")
+        "13" -> tr("רשת 13", "Reshet 13")
+        "14" -> tr("עכשיו 14", "Now 14")
+        "kids" -> tr("כאן חינוכית", "Kan Educational")
+        "archive" -> tr("ארכיון כאן", "Kan Archive")
+        else -> tr("VOD ישראלי נוסף", "More Israeli VOD")
+    })
+    private fun withIsraelRefs(item: VodItem): VodItem {
+        if (item.refs.any { it.base == ISRAEL_ADDON }) return item
+        val row = item.refs.firstNotNullOfOrNull { broadcasterRow(it.page) } ?: return item
+        val catalog = israelRows.entries.firstOrNull { it.value == row }?.key ?: return item
+        val match = israelRow(catalog,row,item.name).firstOrNull { norm(it.name) == norm(item.name) } ?: return item
+        return item.copy(refs = (match.refs + item.refs).distinct(), image = item.image.ifBlank { match.image })
+    }
     private fun modernItems(data: JSONObject, type: String): List<VodItem> = objects(data.optJSONArray("metas")).mapNotNull { row ->
         val id = row.str("id"); val name = row.str("name")
         if (!id.matches(Regex("tt[0-9]+")) || name.isBlank()) return@mapNotNull null
@@ -307,32 +366,62 @@ internal class PlusCatalog(private val cache: File) {
             channelKey(ch, ISRAEL) in ilKeys || ch.group.equals("Israel", true) || ch.group == "ישראל"
         val world1 = world.await().filterNot { it.radio || isIsraeli(it) }
         val world2 = worldBackup.await().filterNot { it.radio || isIsraeli(it) }
-        val international = merge(world1 + world2, WORLD)
-        val visualChannels = merge((plex.await() + world1 + world2).filter { !it.radio && isVisual(it) && !isIsraeli(it) }, VISUAL)
-        val groups = linkedMapOf(ISRAEL to israel.toMutableList(), VISUAL to visualChannels.toMutableList(), WORLD to international.toMutableList(), RADIO to radio.toMutableList(), WORLD_RADIO to wr.await().toMutableList()).filterValues { it.isNotEmpty() }
-        M3u.Result(groups.keys.filter { it != RADIO && it != WORLD_RADIO }.map(::category), groups, emptyList(), emptyMap(), Xmltv.ISRAEL_GUIDE)
+        val international = merge(world1 + world2 + plex.await().filterNot { it.radio || isIsraeli(it) }, WORLD)
+        val metadata = runCatching { cached("https://iptv-org.github.io/api/channels.json") { b ->
+            objects(JSONArray(String(b, Charsets.UTF_8))).associateBy { it.str("id").lowercase(Locale.ROOT) }
+        } }.getOrDefault(emptyMap())
+        val split = PublicTvGroups.split(international, metadata)
+        val groups = (linkedMapOf(ISRAEL to israel.toMutableList()) + split.second +
+            linkedMapOf(RADIO to radio.toMutableList(), WORLD_RADIO to wr.await().toMutableList())).filterValues { it.isNotEmpty() }
+        M3u.Result(listOf(category(ISRAEL)).filter { israel.isNotEmpty() } + split.first, groups, emptyList(), emptyMap(), Xmltv.ISRAEL_GUIDE)
     } }
 
     suspend fun loadVod(): M3u.Result = withContext(Dispatchers.IO) { supervisorScope {
-        val vod = async { safe { addon(ISRAEL_ADDON, "Israel TV") } }
+        val vod = israelRows.map { (catalog,row) -> row to async { safe { israelRow(catalog,row) } } }
+        val vortSearch = async { safe { israelRow("iltv_reshet13","13","ווארט") } }
         val fv = async { safe { fishVod() } }
         val classics = async { safe { addon(ARCHIVE_ADDON, "Internet Archive") } }
         val modern = async { safe { modernCatalog() } }
-        val iv = mergeVod(vod.await() + fv.await()); val g = modern.await(); val old = mergeVod(classics.await())
+        val israel = linkedMapOf<String, MutableList<VodItem>>()
+        for ((row,job) in vod) israel[row] = job.await().toMutableList()
+        val vort = vortSearch.await().filter { norm(it.name) == norm("ווארט") }
+        israel.getOrPut("13") { mutableListOf() }.addAll(vort)
+        val fishItems = fv.await()
+        for (item in fishItems) {
+            val row = item.refs.firstNotNullOfOrNull { broadcasterRow(it.page) } ?: continue
+            // Attach official page as a fallback to an existing exact title, including Kan kids/archive.
+            val candidates = if (row == "11") listOf("11","kids","archive") else listOf(row)
+            val existing = candidates.firstOrNull { key -> israel[key].orEmpty().any { norm(it.name) == norm(item.name) } } ?: row
+            israel.getOrPut(existing) { mutableListOf() }.add(item)
+        }
+        val reshet = israel.getOrPut("13") { mutableListOf() }
+        // The official show page is a genuine fallback, not a fabricated video ID.
+        reshet.add(VodItem("israel:vort", "ווארט", "", "", "", "", true, src="plus",
+            refs=listOf(PlusVodRef("רשת 13", "", "series", "https://13tv.co.il/all-shows/vort/", "https://13tv.co.il/all-shows/vort/"))))
+        val g = modern.await(); val old = mergeVod(classics.await())
         archiveByImdb = old.filter { it.imdb.isNotBlank() }.groupBy { it.series to it.imdb }.mapValues { (_, entries) -> entries.flatMap { it.refs }.distinct() }
         // Keep the two online-search categories even if their startup request temporarily failed.
-        val vg = linkedMapOf(ISRAEL_VOD to iv.toMutableList(), MOVIES to g.filterNot { it.series }.toMutableList(),
-            SERIES to g.filter { it.series }.toMutableList(), CLASSICS to old.toMutableList())
-        M3u.Result(emptyList(), emptyMap(), vg.keys.map(::category), vg, null)
+        val ilCats = listOf("11","12","13","kids","archive","14").filter { !israel[it].isNullOrEmpty() }.map(::israelCategory)
+        val vg = linkedMapOf<String, MutableList<VodItem>>()
+        for (cat in ilCats) vg[cat.id] = mergeVod(israel[cat.id.substringAfterLast(':')].orEmpty())
+            .sortedWith(compareBy<VodItem> { norm(it.name) != norm("ווארט") }.thenBy { it.name }).toMutableList()
+        vg.putAll(linkedMapOf(MOVIES to g.filterNot { it.series }.toMutableList(),
+            SERIES to g.filter { it.series }.toMutableList(), CLASSICS to old.toMutableList()))
+        M3u.Result(emptyList(), emptyMap(), ilCats + listOf(MOVIES,SERIES,CLASSICS).map(::category), vg, null)
     } }
 
-    fun detail(item: VodItem): DetailState {
-        val page = item.refs.firstOrNull { it.page.isNotBlank() }?.page.orEmpty()
+    fun detail(input: VodItem): DetailState {
+        val item = withIsraelRefs(input)
+        var page = item.refs.firstOrNull { broadcasterPage(it.page) }?.page.orEmpty()
         val refs = item.refs.filter { it.base.isNotBlank() }
         var title = item.name; var image = item.image; var plot = item.desc
         val groups = sortedMapOf<Int, MutableList<Episode>>()
         for ((i, ref) in refs.withIndex()) {
             val data = runCatching { jsonFresh("${ref.base}/meta/${encoded(ref.type)}/${encoded(ref.id)}.json").optJSONObject("meta") }.getOrNull() ?: continue
+            if (ref.base == ISRAEL_ADDON) {
+                val official = objects(data.optJSONArray("links")).map { it.str("url") }.firstOrNull(::broadcasterPage)
+                if (official != null) page = official
+            }
             if (i == 0) {
                 title = data.str("name").ifEmpty { title }; image = data.str("poster").ifEmpty { image }; plot = data.str("description").ifEmpty { plot }
             }
@@ -351,7 +440,8 @@ internal class PlusCatalog(private val cache: File) {
             }
         }
         val seasons = groups.mapKeys { it.key.toString() }.mapValues { (_, e) -> e.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE } }
-        return DetailState(item, false, title = title, image = image, plot = plot, seasons = seasons, imdb = item.imdb, webPage = page)
+        return DetailState(item, false, title = title, image = image, plot = plot, seasons = seasons, imdb = item.imdb, webPage = page,
+            error = if (item.refs.any { it.base == ISRAEL_ADDON } && item.series && seasons.isEmpty() && page.isBlank()) tr("רשימת הפרקים לא התקבלה מהספק. נסו שוב.", "Episode list unavailable from provider. Retry.") else null)
     }
     /** Resolve fresh on click (signed URLs may change). Only direct HTTP streams are supported. */
     fun resolve(item: VodItem, refs: List<PlusVodRef>, title: String, season: String = "", episode: String = ""): VodMeta? {

@@ -24,27 +24,31 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build separate app
         env:
-          BOOL_KIDS_CATALOG_REPOSITORY: ${{ github.repository }}
+          BOOL_KIDS_CATALOG_REPOSITORY: booltvch-rgb/ofek-catalog
+          BOOL_TELEGRAM_API_ID: ${{ vars.BOOL_TELEGRAM_API_ID }}
+          BOOL_TELEGRAM_API_HASH: ${{ secrets.BOOL_TELEGRAM_API_HASH }}
           BOOL_FIREBASE_PROJECT: ${{ vars.BOOL_FIREBASE_PROJECT }}
           BOOL_FIREBASE_WEB_API_KEY: ${{ vars.BOOL_FIREBASE_WEB_API_KEY }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :app:assembleDebug
       - name: Archive APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk booltv-plus-1.5.0-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk booltv-plus-1.5.1-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: booltv-plus-1.5.0-debug
-          path: booltv-plus-1.5.0-debug.apk
+          name: booltv-plus-1.5.1-debug
+          path: booltv-plus-1.5.1-debug.apk
       - name: Verify catalog logic
         run: ./gradlew --no-daemon :app:testDebugUnitTest --tests 'com.bool.iptv.PlusCatalogTest' --tests 'com.bool.iptv.NewsAndPlaybackPriorityTest' --tests 'com.bool.iptv.TelegramStreamTest'
+      - name: Check Israeli VOD catalog and Vort
+        run: python3 scripts/check-israeli-vod.py
       - name: Publish installable test APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v1.5.0-debug"
+          tag="v1.5.1-debug"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Test release already exists; leaving its original APK unchanged."
           else
-            gh release create "$tag" booltv-plus-1.5.0-debug.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BOOLTV PLUS 1.5.0 (test build)" --notes "Debug-signed Android / Android TV test APK. Selected unit tests passed; physical device playback and live catalog have not been validated." --prerelease
+            gh release create "$tag" booltv-plus-1.5.1-debug.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BOOLTV PLUS 1.5.1 (test build)" --notes "Debug-signed Android / Android TV test APK. Selected unit tests passed; physical device playback and live catalog have not been validated." --prerelease
           fi

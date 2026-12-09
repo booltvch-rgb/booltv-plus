@@ -123,6 +123,20 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var message by mutableStateOf<String?>(null)
+    var officialVodPage by mutableStateOf<String?>(null); private set
+    fun openOfficialVod(page: String) {
+        if (!PlusCatalog.broadcasterPage(page)) return
+        if (vodMode) exitFull()
+        full = false
+        streamWatchdog?.cancel(); streamWatchdog = null
+        zapJob?.cancel()
+        stopVlc(); player.stop()
+        officialVodPage = page
+    }
+    fun closeOfficialVod() {
+        officialVodPage = null
+        if (autoplay) current?.takeUnless { it.kids }?.let(::commitLiveChannel)
+    }
 
     // ------------------------------------------------------------ categories
     /** All live categories from the provider and the playlists (including hidden ones). */
@@ -543,7 +557,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 byCat.putAll(d.grouped)
                 allLive = d.lc.filter { byCat.containsKey(it.id) }
                 epgCategoryCountries = allLive.mapNotNull { category ->
-                    (if (category.id == PlusCatalog.ISRAEL) "IL" else CatArt.guess(CatKind.LIVE, category.name).country)?.let { category.id to it }
+                    (if (category.id == PlusCatalog.ISRAEL) "IL" else if (category.id.startsWith("plus:world:country:")) category.id.substringAfterLast(':') else CatArt.guess(CatKind.LIVE, category.name).country)?.let { category.id to it }
                 }.toMap()
                 allChannels = d.all
                 plVod.clear(); d.pl.forEach { r -> r.vod.forEach { (k, v) -> plVod[k] = v } }
@@ -584,8 +598,8 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 loading = false
                 val vod = vodPublic.await()
                 vod.vod.forEach { (k, v) -> plVod[k] = v }
-                allVodCats = vod.vodCats.filter { it.id != PlusCatalog.SERIES } + d.vc
-                allSeriesCats = vod.vodCats.filter { it.id == PlusCatalog.SERIES } + d.sc
+                allVodCats = vod.vodCats.filter { it.id != PlusCatalog.SERIES && !PlusCatalog.isIsraelVodCategory(it.id) } + d.vc
+                allSeriesCats = vod.vodCats.filter { it.id == PlusCatalog.SERIES || PlusCatalog.isIsraelVodCategory(it.id) } + d.sc
                 val tgResult = telegramPublic.await()
                 if (tg != null && tg == telegramConnection) {
                     val library = tgResult?.getOrNull()
@@ -1374,6 +1388,7 @@ GUIDE: $guide"""
     }
 
     fun onAppStart() {
+        if (officialVodPage != null) return
         remindSubscription()
         if (!testMode) {
             val now = android.os.SystemClock.elapsedRealtime()
@@ -1588,7 +1603,9 @@ GUIDE: $guide"""
         plusResolveJob = viewModelScope.launch {
             val meta = withContext(Dispatchers.IO) { runCatching { plusCatalog.resolve(d.item, refs, title, season, ep?.num.orEmpty()) }.getOrNull() }
             if (detail?.item?.id != d.item.id) return@launch
-            if (meta != null) playVod(meta) else message = tr("אין מקור ישיר זמין כרגע. ניתן לפתוח את אתר השידור אם מופיע קישור.", "No direct source is available. Open the broadcaster website if a link is shown.")
+            if (meta != null) playVod(meta)
+            else if (PlusCatalog.broadcasterPage(d.webPage)) openOfficialVod(d.webPage)
+            else message = tr("אין מקור וידאו ישיר זמין כרגע", "No direct video source is currently available")
         }
     }
 

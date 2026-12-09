@@ -196,7 +196,7 @@ fun DetailScreen(vm: AppVm, d: DetailState) {
                             }
                             if (d.webPage.isNotBlank()) {
                                 val focus = if (d.seasons.isEmpty() && d.item.series) Modifier.focusRequester(fr) else Modifier
-                                Pill(tr("פתיחה באתר השידור", "Open broadcaster website"), modifier = focus) { runCatching { uriHandler.openUri(d.webPage) } }
+                                Pill(tr("נגן רשמי בתוך האפליקציה", "Official player in app"), modifier = focus) { vm.openOfficialVod(d.webPage) }
                             }
                         }
                     }

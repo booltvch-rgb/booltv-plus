@@ -18,9 +18,9 @@ android {
         applicationId = "com.bool.tvplus"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5.0"
-        val catalogRepo = providers.gradleProperty("BOOL_KIDS_CATALOG_REPOSITORY").orElse(providers.environmentVariable("BOOL_KIDS_CATALOG_REPOSITORY")).orElse("booltvch-rgb/booltv-plus").get()
+        versionCode = 7
+        versionName = "1.5.1"
+        val catalogRepo = providers.gradleProperty("BOOL_KIDS_CATALOG_REPOSITORY").orElse(providers.environmentVariable("BOOL_KIDS_CATALOG_REPOSITORY")).orElse("booltvch-rgb/ofek-catalog").get()
         require(catalogRepo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) { "Invalid catalog repository" }
         buildConfigField("String", "KIDS_CATALOG_URL", "\"https://github.com/$catalogRepo/releases/download/kids-catalog-current/kids-catalog.json\"")
         buildConfigField("String", "TELEGRAM_API_ID", publicSetting("BOOL_TELEGRAM_API_ID"))

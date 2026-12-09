@@ -96,6 +96,22 @@ internal class TelegramNative(private val context: Context) {
     private val dir = File(context.noBackupFilesDir, "telegram-native")
     private val mediaDir = File(dir, "media")
     private var credentials: NativeTgCredentials? = null
+    private var pendingPhone: String? = null
+    fun connectPhone(value: String) {
+        val cleaned = value.trim().replace(Regex("[ ()-]"), "")
+        val number = if (cleaned.startsWith("00")) "+" + cleaned.drop(2) else cleaned
+        if (!number.matches(Regex("\\+[1-9][0-9]{6,14}"))) {
+            status(tr("הזן מספר טלפון עם קידומת מדינה, למשל +972", "Enter a phone number with country code, e.g. +972")); return
+        }
+        if (_state.value.phase == NativeTgPhase.PHONE) { phone(number); return }
+        if (client != null) return
+        if (BuildConfig.TELEGRAM_API_ID.toIntOrNull()?.let { it > 0 } != true ||
+            !BuildConfig.TELEGRAM_API_HASH.matches(Regex("[0-9a-fA-F]{32}"))) {
+            status(tr("חיבור Telegram טרם הוגדר על ידי מנהל האפליקציה.", "Telegram connection has not been configured by the app administrator.")); return
+        }
+        pendingPhone = number
+        connect(BuildConfig.TELEGRAM_API_ID,BuildConfig.TELEGRAM_API_HASH)
+    }
     @Volatile private var client: Client? = null
     private var generation = 0
     private var refreshJob: Job? = null
@@ -170,7 +186,11 @@ internal class TelegramNative(private val context: Context) {
                         deviceModel = Build.MODEL.ifBlank { "Android" }; systemVersion = Build.VERSION.RELEASE; applicationVersion = BuildConfig.VERSION_NAME
                     })
                 }
-                is TdApi.AuthorizationStateWaitPhoneNumber -> phase(NativeTgPhase.PHONE)
+                is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                    phase(NativeTgPhase.PHONE)
+                    val number = pendingPhone; pendingPhone = null
+                    number?.let(::phone)
+                }
                 is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> phase(NativeTgPhase.QR, qr = a.link)
                 is TdApi.AuthorizationStateWaitEmailAddress -> phase(NativeTgPhase.EMAIL)
                 is TdApi.AuthorizationStateWaitEmailCode -> phase(NativeTgPhase.EMAIL_CODE)
@@ -219,6 +239,7 @@ internal class TelegramNative(private val context: Context) {
     fun emailCode(value: String) { if (_state.value.phase == NativeTgPhase.EMAIL_CODE && value.isNotBlank()) submit(TdApi.CheckAuthenticationEmailCode(TdApi.EmailAddressAuthenticationCode(value.trim()))) }
     fun retry() { if (client == null) { credentials?.let(::start) ?: restore() } }
     fun disconnect() {
+        pendingPhone = null
         refreshJob?.cancel(); chatJob?.cancel(); cancelDownload(); indexed = emptyMap(); _catalog.value = null
         val c = client
         if (c == null) {

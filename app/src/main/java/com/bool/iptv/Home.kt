@@ -136,7 +136,10 @@ fun HomeScreen(vm: AppVm) {
         RadioRow(vm)
         SectionTitle(tr("קטגוריות רדיו", "Radio categories"), "Radio Browser"); RadioCatRow(vm)
         if (vm.vodCats.isNotEmpty()) { SectionTitle(tr("סרטים", "Movies")); CatRow(vm, CatKind.VOD, vm.vodCats) }
-        if (vm.seriesCats.isNotEmpty()) { SectionTitle(tr("סדרות", "Series")); CatRow(vm, CatKind.SERIES, vm.seriesCats) }
+        val israeliVod = vm.seriesCats.filter { PlusCatalog.isIsraelVodCategory(it.id) }
+        val series = vm.seriesCats.filterNot { PlusCatalog.isIsraelVodCategory(it.id) }
+        if (israeliVod.isNotEmpty()) { SectionTitle(tr("VOD ישראלי", "Israeli VOD")); CatRow(vm, CatKind.SERIES, israeliVod) }
+        if (series.isNotEmpty()) { SectionTitle(tr("סדרות", "Series")); CatRow(vm, CatKind.SERIES, series) }
         Spacer(Modifier.height(32.dp))
     }
 }

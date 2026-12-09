@@ -22,9 +22,6 @@ import androidx.compose.ui.unit.sp
 internal fun NativeTelegramSettings(vm: AppVm) {
     val tg = vm.nativeTelegram
     val state by tg.state.collectAsState()
-    val bundledCredentials = BuildConfig.TELEGRAM_API_ID.toIntOrNull()?.let { it > 0 } == true && BuildConfig.TELEGRAM_API_HASH.matches(Regex("[0-9a-fA-F]{32}"))
-    var apiId by remember { mutableStateOf("") }
-    var apiHash by remember { mutableStateOf("") }
     var input by remember(state.phase) { mutableStateOf("") }
     var filter by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
@@ -33,22 +30,14 @@ internal fun NativeTelegramSettings(vm: AppVm) {
         if (state.status.isNotBlank()) Text(state.status, color = Muted, fontSize = 14.sp)
         when (state.phase) {
             NativeTgPhase.OFF -> {
-                if (!bundledCredentials) {
-                    Text(tr("נדרשים פעם אחת API ID ו־API Hash של Telegram. ניתן ליצור אותם ללא תשלום באתר my.telegram.org, תחת API development tools.", "A Telegram API ID and API Hash are needed once. Create them free at my.telegram.org under API development tools."), color = Muted)
-                    Field("API ID", apiId, { apiId = it })
-                    Field("API Hash", apiHash, { apiHash = it }, secret = true)
-                }
-                Pill(tr("התחברות ל־Telegram", "Connect Telegram"), primary = true) {
-                    tg.connect(if (bundledCredentials) BuildConfig.TELEGRAM_API_ID else apiId, if (bundledCredentials) BuildConfig.TELEGRAM_API_HASH else apiHash)
-                    apiId = ""; apiHash = ""
-                }
+                Field(tr("מספר טלפון כולל קידומת מדינה", "Phone number with country code"), input, { input = it }, placeholder = "+972")
+                Pill(tr("שלח קוד התחברות", "Send login code"), primary = true) { tg.connectPhone(input) }
             }
             NativeTgPhase.STARTING -> Text(tr("מתחבר ל־Telegram…", "Connecting to Telegram…"))
             NativeTgPhase.PHONE -> {
                 Field(tr("מספר טלפון כולל קידומת מדינה", "Phone number with country code"), input, { input = it }, placeholder = "+972")
                 if (!state.busy) {
                     Pill(tr("שלח קוד התחברות", "Send login code"), primary = true) { tg.phone(input); input = "" }
-                    Pill(tr("התחברות באמצעות QR", "Sign in with QR")) { tg.qr(); input = "" }
                 }
             }
             NativeTgPhase.QR -> {
@@ -62,6 +51,7 @@ internal fun NativeTelegramSettings(vm: AppVm) {
                     NativeTgPhase.CODE -> tr("קוד ההתחברות שקיבלת מ־Telegram", "Login code received from Telegram")
                     else -> tr("סיסמת האימות הדו־שלבי של Telegram", "Telegram two-step verification password")
                 }
+                if (state.phase == NativeTgPhase.CODE) Text(tr("פתחו את Telegram במכשיר המחובר לחשבון והזינו כאן את הקוד ששלחה Telegram. אין לשתף את הקוד עם אף אדם.", "Open Telegram on your signed-in device and enter the code Telegram sends you here. Never share the code with anyone."), color = Muted)
                 Field(label, input, { input = it }, secret = state.phase != NativeTgPhase.EMAIL)
                 if (!state.busy) Pill(tr("אימות", "Verify"), primary = true) {
                     when (state.phase) {

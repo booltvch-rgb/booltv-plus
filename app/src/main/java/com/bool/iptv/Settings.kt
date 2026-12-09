@@ -98,12 +98,6 @@ fun SettingsScreen(vm: AppVm) {
 
             Text(tr("Telegram · חיבור ישיר במכשיר", "Telegram · direct device connection"), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = h2)
             NativeTelegramSettings(vm)
-            Text(tr("מחבר Telegram ישן (אופציונלי)", "Legacy Telegram bridge (optional)"), fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = h2)
-            Text(tr("חבר חשבון באמצעות מחבר Telegram במחשב שבשליטתך. יופיעו רק קובצי וידאו מהשיחות שבחרת ושמותר לך לצפות בהם. אין להזין כאן את סיסמת Telegram.", "Connect through a Telegram bridge on your own computer. Only videos in selected authorized conversations are shown. Do not enter your Telegram password here."), color = Muted, fontSize = 14.sp)
-            Field(tr("כתובת HTTPS של המחבר", "Bridge HTTPS address"), tgEndpoint, { tgEndpoint = it }, placeholder = "https://my-bridge.example.com")
-            Field(tr("מפתח המחבר", "Bridge access token"), tgToken, { tgToken = it }, secret = true, placeholder = if (tg != null) kept else "")
-            if (vm.telegramStatus.isNotBlank()) Text(vm.telegramStatus, color = Muted, fontSize = 14.sp)
-            if (tg != null || tgEndpoint.isNotBlank()) Pill(tr("נתק Telegram", "Disconnect Telegram")) { tgEndpoint = ""; tgToken = ""; if (vm.saveTelegram("", "")) vm.boot() }
             Text(tr("ערוצים וקטגוריות", "Channels and categories"), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = h2)
             Pill(tr("ניהול קטגוריות ({0} מוסתרות)", "Manage categories ({0} hidden)", vm.hidden.size)) { vm.manageCatsOpen = true }
             Pill(tr("ערוצים מוסתרים ({0})", "Hidden channels ({0})", vm.hiddenChannels.size)) { vm.manageChannelsOpen = true }
@@ -147,7 +141,6 @@ fun SettingsScreen(vm: AppVm) {
                         playlists = playlists,
                     )
                     if (listOf(n.server, n.username, n.password).any { it.isNotBlank() } && !n.hasMain) { problem = tr("יש להשלים את פרטי Xtream או להשאיר את כולם ריקים.", "Complete Xtream credentials or leave all fields empty."); return@Pill }
-                    if (!vm.saveTelegram(tgEndpoint, tgToken)) { problem = tr("יש להזין כתובת HTTPS ומפתח מחבר תקין, או להשאיר את שניהם ריקים.", "Enter a valid HTTPS bridge address and token, or leave both blank."); return@Pill }
                     vm.saveSettings(n)
                 }
                 Pill(tr("ביטול", "Cancel")) { vm.showSettings = false }
