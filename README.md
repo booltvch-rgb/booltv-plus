@@ -62,5 +62,3 @@ The previous 1.4.0 catalog, Hebrew and silent channels, and all other app module
 * Each day the server validates active YouTube live IDs, ownership, region, embedding, public status, and exact show title restrictions. Live lookups share an owner query and have a separate maximum of 1,000 units inside the existing overall 2,900-unit cap. If the live sub-budget is insufficient, owners with older checks have priority on the next run. Full catalog scanning remains resumable.
 * Source registry: `kids-catalog/sources.json`, `live_channels` and `curated_channels`. Native candidates can be maintained on the server without new APK releases. All previous seed entries are retained.
 * Local verification: 17 Python tests (including 5 new live-source checks), 8 existing timeline assertions. Direct HLS fetches timed out at DNS. Gradle wrapper cannot fetch the distribution, and no Android SDK is available. No APK, real streaming test or GitHub deployment has been completed.
-
-**Repository import status:** Documentation initialized. Application source and workflows must still be imported from the prepared archive before any build can run.
