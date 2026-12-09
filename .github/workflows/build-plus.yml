@@ -4,48 +4,23 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: write
+  contents: read
 jobs:
   android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Complete initial binary import (one time only)
-        if: hashFiles('.bootstrap/binaries.json') != ''
-        run: |
-          python3 - <<'PY'
-          import base64, hashlib, json, pathlib, subprocess, zlib
-          payload = pathlib.Path('.bootstrap/binaries.json')
-          records = json.loads(payload.read_text())
-          allowed = ["app/src/main/res/mipmap-hdpi/ic_fg.png","app/src/main/res/mipmap-hdpi/ic_launcher.png","app/src/main/res/mipmap-mdpi/ic_fg.png","app/src/main/res/mipmap-mdpi/ic_launcher.png","app/src/main/res/mipmap-xhdpi/ic_fg.png","app/src/main/res/mipmap-xhdpi/ic_launcher.png","app/src/main/res/mipmap-xxhdpi/ic_fg.png","app/src/main/res/mipmap-xxhdpi/ic_launcher.png","app/src/main/res/mipmap-xxxhdpi/ic_fg.png","app/src/main/res/mipmap-xxxhdpi/ic_launcher.png","gradle/wrapper/gradle-wrapper.jar"]
-          if sorted(r['path'] for r in records) != sorted(allowed):
-              raise SystemExit('Unexpected binary import paths')
-          for r in records:
-              data = base64.b64decode(r['data'], validate=True)
-              if r['method'] == 8:
-                  data = zlib.decompress(data, -15)
-              elif r['method'] != 0:
-                  raise SystemExit('Unsupported compression')
-              sha = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
-              if len(data) != r['size'] or sha != r['sha']:
-                  raise SystemExit('Source hash mismatch: ' + r['path'])
-              path = pathlib.Path(r['path'])
-              path.parent.mkdir(parents=True, exist_ok=True)
-              path.write_bytes(data)
-          subprocess.run(['git', 'add', '--'] + allowed, check=True)
-          PY
-          git rm .bootstrap/binaries.json
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Complete verified binary source import'
-          git push origin HEAD:refs/heads/main
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Install Android SDK
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | head -n 1); fi
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
       - name: Build separate app
         env:
